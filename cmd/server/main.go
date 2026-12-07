@@ -69,9 +69,9 @@ func main() {
 		},
 	}
 	if adminCfg.SessionSecret == "" {
-		log.Printf("admin dashboard: disabled (set AGENTGATE_SESSION_SECRET or SESSION_SECRET to enable)")
+		log.Printf("admin dashboard: disabled (session_secret=empty, owner_key_set=%v — set AGENTGATE_SESSION_SECRET or SESSION_SECRET)", adminCfg.OwnerKey != "")
 	} else {
-		log.Printf("admin dashboard: enabled at /admin")
+		log.Printf("admin dashboard: enabled at /admin (owner_key_set=%v, cf_access=%v)", adminCfg.OwnerKey != "", adminCfg.CFAccess.Enabled)
 	}
 
 	// Create server.
