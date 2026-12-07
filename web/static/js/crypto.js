@@ -66,6 +66,9 @@
     if (!enc) return Promise.reject(new Error("no encrypted data"));
     var isV2 = enc.v === 2 || !!enc.wrap_pass;
     if (!isV2) return decrypt(enc.ciphertext, enc.iv, enc.salt, passphrase);
+    if (!enc.wrap_pass || !enc.iv_p) {
+      return Promise.reject(new Error("This share is encrypted for agent keys only (no passphrase access). Use `agentgate pull` with your agent identity."));
+    }
     return deriveKey(passphrase, fromBase64(enc.salt), ["decrypt"])
       .then(function (kek) {
         return crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(enc.iv_p) }, kek, fromBase64(enc.wrap_pass));

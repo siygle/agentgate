@@ -196,11 +196,12 @@
     return (route && route.view) || "";
   }
 
-  // classify returns "diff" | "webapp" | "artifact" | "documents" | "visual-plan" | "files".
+  // classify returns "diff" | "webapp" | "artifact" | "documents" | "visual-plan" | "handoff" | "files".
   function classify(data) {
     var files = data.files || [];
     var kind = data.kind || "";
 
+    if (kind === "handoff") return "handoff";
     if (kind === "artifact") return "artifact";
     if (kind === "visual-plan" || kind === "visual-recap") return "visual-plan";
     if (kind === "documents") return "documents";
@@ -301,6 +302,17 @@
         allowEval: features.mdx,
         feedback: isPlan,
         exportKind: isPlan ? "plan" : "docs",
+      };
+    }
+
+    if (type === "handoff") {
+      var handoffTitle = title || (data.handoff && data.handoff.intent) || t("common.untitled", null, "untitled");
+      return {
+        renderer: "files",
+        label: "handoff — " + handoffTitle,
+        title: handoffTitle,
+        features: detectFeatures(data, files, "files"),
+        exportKind: "files",
       };
     }
 

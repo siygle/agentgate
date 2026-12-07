@@ -361,6 +361,108 @@ async function main() {
     });
     check("reset-reshare on v1 -> 409", r.status === 409, `got ${r.status}`);
 
+    // --- Phase 2: Agent Channels & Handoffs bus ---
+    const chName = `contract-ch-${Date.now()}`;
+    r = await fetch(`${BASE}/api/admin/channels`, {
+      method: "POST", headers: { ...H, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: chName, label: "Contract Channel", require_approval: true }),
+    });
+    body = await r.json();
+    check("admin create channel -> 201", r.status === 201 && body.data?.channel?.id === chName);
+    const chPubTok = body.data?.tokens?.publish?.token;
+    const chConTok = body.data?.tokens?.consume?.token;
+    const chConTid = body.data?.tokens?.consume?.id;
+    const chAppTok = body.data?.tokens?.approve?.token;
+    check("channel mints scoped initial tokens", !!chPubTok && !!chConTok && !!chAppTok);
+
+    const hShareRes = await fetch(`${BASE}/api/files`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ encrypted_data: { v: 2, ciphertext: "aG5k", iv: "aXY=", salt: "c2E=", wrap_recipients: [{ kid: "0123456789abcdef", epk: "ZQ==", iv: "aQ==", ct: "Yw==" }] } }),
+    });
+    const hShareId = (await hShareRes.json()).data?.id;
+    check("POST recipient-only v2 share -> 201", hShareRes.status === 201 && !!hShareId);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ share_id: hShareId }),
+    });
+    check("channel publish without token -> 401", r.status === 401, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs`, {
+      method: "POST", headers: { Authorization: `Bearer ${chConTok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ share_id: hShareId }),
+    });
+    check("channel publish with consume token -> 403", r.status === 403, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs`, {
+      method: "POST", headers: { Authorization: `Bearer ${chPubTok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ share_id: hShareId, recipient_kid: "0123456789abcdef", burn_on_complete: true }),
+    });
+    body = await r.json();
+    const hid = body.data?.handoff?.id;
+    check("channel publish -> 201 awaiting_approval", r.status === 201 && body.data?.handoff?.status === "awaiting_approval" && !!hid);
+
+    // HITL handoff-status probe: 404 without auth, 200 with approve token or admin session.
+    r = await fetch(`${BASE}/api/share/${hShareId}/handoff-status`);
+    check("handoff-status without auth -> 404", r.status === 404, `got ${r.status}`);
+    r = await fetch(`${BASE}/api/share/${hShareId}/handoff-status`, {
+      headers: { Authorization: `Bearer ${chAppTok}` },
+    });
+    body = await r.json();
+    check("handoff-status with approve token -> 200", r.status === 200 && body.data?.auth_mode === "token" && body.data?.handoff?.status === "awaiting_approval");
+    r = await fetch(`${BASE}/api/share/${hShareId}/handoff-status`, { headers: H });
+    body = await r.json();
+    check("handoff-status with admin cookie -> 200", r.status === 200 && body.data?.auth_mode === "admin");
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs/${hid}/claim`, {
+      method: "POST", headers: { Authorization: `Bearer ${chConTok}` },
+    });
+    check("claim while awaiting_approval -> 409", r.status === 409, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs/${hid}/approve`, {
+      method: "POST", headers: { Authorization: `Bearer ${chAppTok}` },
+    });
+    body = await r.json();
+    check("approve transitions to pending -> 200", r.status === 200 && body.data?.handoff?.status === "pending");
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs/${hid}/claim`, {
+      method: "POST", headers: { Authorization: `Bearer ${chConTok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ lease_seconds: 60 }),
+    });
+    body = await r.json();
+    const claimTok = body.data?.claim_token;
+    check("atomic claim -> 200 + claim_token", r.status === 200 && !!claimTok);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs/${hid}/claim`, {
+      method: "POST", headers: { Authorization: `Bearer ${chConTok}` },
+    });
+    check("double claim -> 409", r.status === 409, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs/${hid}/heartbeat`, {
+      method: "POST", headers: { Authorization: `Bearer ${chConTok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ claim_token: claimTok, lease_seconds: 120 }),
+    });
+    check("heartbeat -> 200", r.status === 200, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs/${hid}/complete`, {
+      method: "POST", headers: { Authorization: `Bearer ${chConTok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ claim_token: claimTok, result_share_id: "DONE1" }),
+    });
+    body = await r.json();
+    check("complete burns source share -> 200", r.status === 200 && body.data?.burned === true);
+
+    r = await fetch(`${BASE}/api/share/${hShareId}`);
+    check("burned share GET -> 404", r.status === 404, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/admin/channels/${chName}/tokens/${chConTid}`, { method: "DELETE", headers: H });
+    check("admin revoke channel token -> 200", r.status === 200, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/channels/${chName}/handoffs`, { headers: { Authorization: `Bearer ${chConTok}` } });
+    check("revoked channel token -> 401", r.status === 401, `got ${r.status}`);
+
+    r = await fetch(`${BASE}/api/admin/channels/${chName}`, { method: "DELETE", headers: H });
+    check("admin delete channel -> 200", r.status === 200, `got ${r.status}`);
+
     r = await fetch(`${BASE}/api/admin/logout`, { method: "POST", headers: H });
     check("admin logout -> 200", r.status === 200, `got ${r.status}`);
   }

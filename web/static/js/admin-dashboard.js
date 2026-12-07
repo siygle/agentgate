@@ -17,6 +17,8 @@
   }
 
   var state = {
+    tab: "shares",
+    selectedChannel: null,
     limit: 50,
     offset: 0,
     sort: "created_at",
@@ -224,6 +226,33 @@
       headerRight
     ]);
     wrap.appendChild(header);
+
+    // Primary dashboard tabs: Shares | Channels & Handoffs.
+    var navTabs = el("div", { class: "login-tabs", style: "max-width:24rem;margin:0 0 1rem 0;" }, [
+      el("button", {
+        type: "button",
+        class: "login-tab",
+        "aria-selected": state.tab === "shares" ? "true" : "false",
+        text: t("admin.tabShares", null, "Shares"),
+        onclick: function () { state.tab = "shares"; renderDashboard(info); }
+      }),
+      el("button", {
+        type: "button",
+        class: "login-tab",
+        "aria-selected": state.tab === "channels" ? "true" : "false",
+        text: t("admin.tabChannels", null, "Channels & Handoffs"),
+        onclick: function () { state.tab = "channels"; renderDashboard(info); }
+      })
+    ]);
+    wrap.appendChild(navTabs);
+
+    if (state.tab === "channels") {
+      tableHost = el("div", {});
+      wrap.appendChild(tableHost);
+      app.appendChild(wrap);
+      loadChannelsView(tableHost);
+      return;
+    }
 
     // Toolbar: status + kind filters.
     function sel(labelText, key, options) {
@@ -538,6 +567,328 @@
       title: t("admin.opFailed", null, "Action failed"),
       bodyNodes: [el("p", { text: (e && e.message) || t("admin.genericError", null, "An error occurred") })],
       actions: [{ label: t("common.close", null, "Close"), cls: "", onClick: function (close) { close(); } }]
+    });
+  }
+
+  // --- channels & handoffs view (Phase 2) ---
+  function loadChannelsView(host) {
+    clear(host);
+    var toolbar = el("div", { class: "toolbar" }, [
+      el("button", { type: "button", class: "btn btn-primary btn-sm", text: t("admin.newChannel", null, "+ New Channel"), onclick: function () { openCreateChannelModal(host); } }),
+      el("button", { type: "button", class: "btn btn-sm", text: t("common.refresh", null, "Refresh"), onclick: function () { loadChannelsView(host); } })
+    ]);
+    host.appendChild(toolbar);
+
+    var listBox = el("div", {}, [el("div", { class: "empty", text: t("common.loading", null, "Loading…") })]);
+    var detailBox = el("div", { style: "margin-top:1.25rem;" });
+    host.appendChild(listBox);
+    host.appendChild(detailBox);
+
+    api.listChannels().then(function (data) {
+      clear(listBox);
+      var items = (data && data.items) || [];
+      if (!items.length) {
+        listBox.appendChild(el("div", { class: "empty", text: t("admin.noChannels", null, "No agent channels yet. Create one to enable async agent-to-agent handoffs.") }));
+        return;
+      }
+      var tbl = el("table", { class: "shares" });
+      tbl.appendChild(el("thead", {}, [el("tr", {}, [
+        el("th", { text: "Channel ID" }),
+        el("th", { text: "Label" }),
+        el("th", { text: "HITL Gate" }),
+        el("th", { text: "Pending" }),
+        el("th", { text: "Claimed" }),
+        el("th", { text: "Awaiting Approval" }),
+        el("th", { text: "Active Tokens" }),
+        el("th", { text: "Actions" })
+      ])]));
+      var tb = el("tbody", {});
+      items.forEach(function (ch) {
+        tb.appendChild(el("tr", {}, [
+          el("td", {}, [el("a", { href: "#", text: ch.id, onclick: function (e) { e.preventDefault(); state.selectedChannel = ch.id; loadChannelDetail(detailBox, host, ch.id); } })]),
+          el("td", { text: ch.label || "—" }),
+          el("td", {}, [el("span", { class: ch.require_approval ? "pill pill-forever" : "pill pill-active", text: ch.require_approval ? "required" : "auto" })]),
+          el("td", { text: String(ch.pending_count || 0) }),
+          el("td", { text: String(ch.claimed_count || 0) }),
+          el("td", { text: String(ch.awaiting_approval_count || 0) }),
+          el("td", { text: String(ch.active_tokens_count || 0) }),
+          el("td", {}, [el("div", { class: "row-actions" }, [
+            el("button", { type: "button", class: "btn btn-sm", text: "Inspect", onclick: function () { state.selectedChannel = ch.id; loadChannelDetail(detailBox, host, ch.id); } }),
+            el("button", { type: "button", class: "btn btn-sm btn-danger", text: "Delete", onclick: function () {
+              confirmModal("Delete channel?", "Delete channel " + ch.id + " and all of its tokens and handoff queue entries?", "Delete", "btn-danger", function () {
+                api.deleteChannel(ch.id).then(function () {
+                  if (state.selectedChannel === ch.id) state.selectedChannel = null;
+                  loadChannelsView(host);
+                }).catch(alertError);
+              });
+            } })
+          ])])
+        ]));
+      });
+      tbl.appendChild(tb);
+      listBox.appendChild(el("div", { class: "table-scroll" }, [tbl]));
+
+      if (state.selectedChannel && items.some(function (c) { return c.id === state.selectedChannel; })) {
+        loadChannelDetail(detailBox, host, state.selectedChannel);
+      }
+    }).catch(function (e) {
+      clear(listBox);
+      listBox.appendChild(el("div", { class: "empty msg-err", text: (e && e.message) || "Failed to load channels" }));
+    });
+  }
+
+  function buildAgentSetupPrompt(channelId, entry) {
+    var origin = window.location.origin;
+    var roleHint = (entry.scopes || []).join(",");
+    return [
+      "Please set up AgentGate MCP for yourself (role: " + roleHint + ") so you can exchange end-to-end encrypted handoffs:",
+      "",
+      "1. Check if `agentgate` is installed (`command -v agentgate`). If missing, install it with:",
+      "   go install github.com/siygle/agentgate/cmd/agentgate@latest",
+      "2. Run the one-step configurator (replace <client> with your client: antigravity, claude, codex, opencode, or cursor):",
+      "   agentgate mcp setup --client <client> \\",
+      "     --server " + origin + " \\",
+      "     --channel " + channelId + " \\",
+      "     --token " + entry.token + " \\",
+      "     --workdir \"$PWD\"",
+      "3. Reply with your Agent ID and Public Card (`agpub1:...`) so I can pair you with the peer agent.",
+      "Security rule: never print, log, or commit the channel token (`agch_...`) in chat replies or source files."
+    ].join("\n");
+  }
+
+  function showMintedTokensModal(title, subtitle, entries, channelId) {
+    var nodes = [el("p", { class: "admin-muted", text: subtitle })];
+    entries.forEach(function (entry) {
+      var copyBtn = el("button", { type: "button", class: "btn btn-sm", text: "Copy Token", onclick: function () {
+        if (navigator.clipboard) navigator.clipboard.writeText(entry.token);
+        copyBtn.textContent = "Copied";
+      } });
+      var btnGroup = [copyBtn];
+      var isAdminOnly = (entry.scopes || []).indexOf("admin") >= 0;
+      if (channelId && !isAdminOnly) {
+        var promptBtn = el("button", { type: "button", class: "btn btn-sm btn-primary", text: "Copy Agent Prompt", onclick: function () {
+          if (navigator.clipboard) navigator.clipboard.writeText(buildAgentSetupPrompt(channelId, entry));
+          promptBtn.textContent = "Prompt Copied";
+        } });
+        btnGroup.unshift(promptBtn);
+      }
+      nodes.push(el("div", { style: "margin-bottom:0.6rem;" }, [
+        el("div", { class: "admin-muted", style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:0.2rem;gap:0.4rem;" }, [
+          el("span", { text: entry.label + " (" + entry.scopes.join(", ") + ")" }),
+          el("div", { class: "row-actions" }, btnGroup)
+        ]),
+        el("code", { text: entry.token })
+      ]));
+    });
+    modal({
+      title: title,
+      bodyNodes: nodes,
+      actions: [{ label: t("common.close", null, "Close"), cls: "btn-primary", onClick: function (close) { close(); } }]
+    });
+  }
+
+  function openCreateChannelModal(host) {
+    var idInput = el("input", { class: "text", placeholder: "Optional channel ID (e.g. build-bus; blank = auto)", style: "margin-bottom:0.6rem;" });
+    var labelInput = el("input", { class: "text", placeholder: "Optional label (e.g. Planner -> Coder)", style: "margin-bottom:0.6rem;" });
+    var approveChk = el("input", { type: "checkbox" });
+    var errBox = el("div", { class: "msg-err" });
+
+    modal({
+      title: "Create Agent Channel",
+      bodyNodes: [
+        el("label", { class: "field", text: "Channel ID" }),
+        idInput,
+        el("label", { class: "field", text: "Label" }),
+        labelInput,
+        el("label", { class: "field", style: "display:flex;align-items:center;gap:0.45rem;margin-top:0.25rem;" }, [
+          approveChk, "Require human approval (HITL gate) before agents can claim handoffs"
+        ]),
+        errBox
+      ],
+      actions: [
+        { label: t("common.cancel", null, "Cancel"), cls: "", onClick: function (close) { close(); } },
+        { label: "Create", cls: "btn-primary", onClick: function (close) {
+          errBox.textContent = "";
+          api.createChannel({
+            id: idInput.value.trim(),
+            label: labelInput.value.trim(),
+            require_approval: !!approveChk.checked
+          }).then(function (data) {
+            close();
+            state.selectedChannel = data.channel.id;
+            loadChannelsView(host);
+            var entries = [];
+            ["publish", "consume", "approve", "admin"].forEach(function (k) {
+              if (data.tokens && data.tokens[k]) {
+                entries.push({ label: k, scopes: data.tokens[k].scopes, token: data.tokens[k].token });
+              }
+            });
+            showMintedTokensModal(
+              "Channel Created: " + data.channel.id,
+              "Save these scoped tokens now — they are shown only once (the server stores only SHA-256 hashes). Use 'Copy Agent Prompt' to paste setup instructions directly into an agent.",
+              entries,
+              data.channel.id
+            );
+          }).catch(function (e) {
+            errBox.textContent = (e && e.message) || "Failed to create channel";
+          });
+        } }
+      ]
+    });
+  }
+
+  function openMintTokenModal(chId, detailBox, host) {
+    var labelInput = el("input", { class: "text", placeholder: "Token label (e.g. coder-agent-1)", style: "margin-bottom:0.6rem;" });
+    var scopeBoxes = {};
+    var scopeRow = el("div", { style: "display:flex;gap:0.8rem;flex-wrap:wrap;margin:0.4rem 0;" });
+    ["publish", "consume", "approve", "admin"].forEach(function (sc) {
+      var cb = el("input", { type: "checkbox" });
+      if (sc === "consume") cb.checked = true;
+      scopeBoxes[sc] = cb;
+      scopeRow.appendChild(el("label", { class: "admin-muted", style: "display:flex;align-items:center;gap:0.3rem;" }, [cb, sc]));
+    });
+    var errBox = el("div", { class: "msg-err" });
+
+    modal({
+      title: "Mint Scoped Token (" + chId + ")",
+      bodyNodes: [
+        el("label", { class: "field", text: "Label" }),
+        labelInput,
+        el("label", { class: "field", text: "Scopes" }),
+        scopeRow,
+        errBox
+      ],
+      actions: [
+        { label: t("common.cancel", null, "Cancel"), cls: "", onClick: function (close) { close(); } },
+        { label: "Mint Token", cls: "btn-primary", onClick: function (close) {
+          var scopes = [];
+          for (var k in scopeBoxes) {
+            if (scopeBoxes[k].checked) scopes.push(k);
+          }
+          if (!scopes.length) { errBox.textContent = "Select at least one scope"; return; }
+          api.createChannelToken(chId, { scopes: scopes, label: labelInput.value.trim() }).then(function (tok) {
+            close();
+            loadChannelDetail(detailBox, host, chId);
+            showMintedTokensModal(
+              "Token Minted (" + tok.id + ")",
+              "Copy this token now — it will not be shown again. Use 'Copy Agent Prompt' to paste setup instructions directly into an agent.",
+              [{ label: tok.label || tok.id, scopes: tok.scopes, token: tok.token }],
+              chId
+            );
+          }).catch(function (e) { errBox.textContent = (e && e.message) || "Failed to mint token"; });
+        } }
+      ]
+    });
+  }
+
+  function loadChannelDetail(detailBox, host, chId) {
+    clear(detailBox);
+    detailBox.appendChild(el("div", { class: "admin-header", style: "margin-bottom:0.75rem;" }, [
+      el("h1", { text: "Channel: " + chId }),
+      el("div", { class: "row-actions" }, [
+        el("button", { type: "button", class: "btn btn-sm btn-primary", text: "+ Mint Token", onclick: function () { openMintTokenModal(chId, detailBox, host); } }),
+        el("button", { type: "button", class: "btn btn-sm", text: "Refresh", onclick: function () { loadChannelDetail(detailBox, host, chId); } })
+      ])
+    ]));
+
+    var handoffsHost = el("div", { style: "margin-bottom:1.25rem;" }, [el("div", { class: "empty", text: "Loading handoffs…" })]);
+    var tokensHost = el("div", {}, [el("div", { class: "empty", text: "Loading tokens…" })]);
+    detailBox.appendChild(handoffsHost);
+    detailBox.appendChild(tokensHost);
+
+    api.listChannelHandoffs(chId, { limit: 100 }).then(function (data) {
+      clear(handoffsHost);
+      handoffsHost.appendChild(el("div", { class: "admin-muted", style: "margin-bottom:0.4rem;font-weight:600;", text: "Handoffs Queue" }));
+      var items = (data && data.items) || [];
+      if (!items.length) {
+        handoffsHost.appendChild(el("div", { class: "empty", text: "No active handoffs in this channel." }));
+        return;
+      }
+      var tbl = el("table", { class: "shares" });
+      tbl.appendChild(el("thead", {}, [el("tr", {}, [
+        el("th", { text: "Handoff ID" }),
+        el("th", { text: "Share" }),
+        el("th", { text: "Status" }),
+        el("th", { text: "Recipient KID" }),
+        el("th", { text: "Result" }),
+        el("th", { text: "Created" }),
+        el("th", { text: "Actions" })
+      ])]));
+      var tb = el("tbody", {});
+      items.forEach(function (h) {
+        var pillCls = h.status === "completed" || h.status === "pending" ? "pill-active" : (h.status === "rejected" || h.status === "failed" ? "pill-expired" : "pill-forever");
+        var acts = [];
+        if (h.status === "awaiting_approval") {
+          acts.push(el("button", { type: "button", class: "btn btn-sm btn-primary", text: "Approve", onclick: function () {
+            api.approveChannelHandoff(chId, h.id).then(function () { loadChannelsView(host); }).catch(alertError);
+          } }));
+        }
+        if (h.status === "awaiting_approval" || h.status === "pending" || h.status === "claimed") {
+          acts.push(el("button", { type: "button", class: "btn btn-sm btn-danger", text: "Revoke", onclick: function () {
+            confirmModal("Revoke handoff?", "Reject handoff " + h.id + " and revoke share " + h.share_id + "?", "Revoke", "btn-danger", function () {
+              api.revokeChannelHandoff(chId, h.id).then(function () { loadChannelsView(host); }).catch(alertError);
+            });
+          } }));
+        }
+        tb.appendChild(el("tr", {}, [
+          el("td", { text: h.id }),
+          el("td", {}, [el("a", { href: "/s/" + encodeURIComponent(h.share_id), target: "_blank", rel: "noopener", text: h.share_id })]),
+          el("td", {}, [el("span", { class: "pill " + pillCls, text: h.status })]),
+          el("td", { text: h.recipient_kid || "*" }),
+          el("td", {}, [h.result_share_id ? el("a", { href: "/s/" + encodeURIComponent(h.result_share_id), target: "_blank", rel: "noopener", text: h.result_share_id }) : "—"]),
+          el("td", { text: fmtDate(h.created_at) }),
+          el("td", {}, [el("div", { class: "row-actions" }, acts)])
+        ]));
+      });
+      tbl.appendChild(tb);
+      handoffsHost.appendChild(el("div", { class: "table-scroll" }, [tbl]));
+    }).catch(function (e) {
+      clear(handoffsHost);
+      handoffsHost.appendChild(el("div", { class: "msg-err", text: (e && e.message) || "Failed to load handoffs" }));
+    });
+
+    api.listChannelTokens(chId).then(function (data) {
+      clear(tokensHost);
+      tokensHost.appendChild(el("div", { class: "admin-muted", style: "margin-bottom:0.4rem;font-weight:600;", text: "Scoped Tokens (hashes only)" }));
+      var items = (data && data.items) || [];
+      if (!items.length) {
+        tokensHost.appendChild(el("div", { class: "empty", text: "No tokens minted." }));
+        return;
+      }
+      var tbl = el("table", { class: "shares" });
+      tbl.appendChild(el("thead", {}, [el("tr", {}, [
+        el("th", { text: "Token ID" }),
+        el("th", { text: "Label" }),
+        el("th", { text: "Scopes" }),
+        el("th", { text: "Status" }),
+        el("th", { text: "Created" }),
+        el("th", { text: "Actions" })
+      ])]));
+      var tb = el("tbody", {});
+      items.forEach(function (tok) {
+        var revoked = !!tok.revoked_at;
+        var acts = [];
+        if (!revoked) {
+          acts.push(el("button", { type: "button", class: "btn btn-sm btn-danger", text: "Revoke", onclick: function () {
+            confirmModal("Revoke token?", "Immediately revoke token " + tok.id + "?", "Revoke", "btn-danger", function () {
+              api.revokeChannelToken(chId, tok.id).then(function () { loadChannelsView(host); }).catch(alertError);
+            });
+          } }));
+        }
+        tb.appendChild(el("tr", {}, [
+          el("td", { text: tok.id }),
+          el("td", { text: tok.label || "—" }),
+          el("td", { text: (tok.scopes || []).join(", ") }),
+          el("td", {}, [el("span", { class: revoked ? "pill pill-expired" : "pill pill-active", text: revoked ? "revoked" : "active" })]),
+          el("td", { text: fmtDate(tok.created_at) }),
+          el("td", {}, [el("div", { class: "row-actions" }, acts)])
+        ]));
+      });
+      tbl.appendChild(tb);
+      tokensHost.appendChild(el("div", { class: "table-scroll" }, [tbl]));
+    }).catch(function (e) {
+      clear(tokensHost);
+      tokensHost.appendChild(el("div", { class: "msg-err", text: (e && e.message) || "Failed to load tokens" }));
     });
   }
 

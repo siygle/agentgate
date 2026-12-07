@@ -45,13 +45,26 @@ type shareRecord struct {
 	Status string `json:"-"`
 }
 
-// registryPath returns ~/.agentgate/shares.json.
-func registryPath() (string, error) {
+// agentgateHomeDir returns the local AgentGate state directory
+// ($AGENTGATE_HOME if set, otherwise ~/.agentgate).
+func agentgateHomeDir() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("AGENTGATE_HOME")); env != "" {
+		return env, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".agentgate", "shares.json"), nil
+	return filepath.Join(home, ".agentgate"), nil
+}
+
+// registryPath returns <agentgateHomeDir>/shares.json.
+func registryPath() (string, error) {
+	dir, err := agentgateHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "shares.json"), nil
 }
 
 // loadRegistry reads all records, returning an empty slice when the file does

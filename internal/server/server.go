@@ -99,6 +99,17 @@ func New(db *sql.DB, baseURL string, staticFS fs.FS, blobs *blobstore.Store, adm
 		r.Patch("/api/files/{id}", s.handleUpdateFiles)
 		r.Put("/api/diff/{id}", s.handleReplaceDiff)
 		r.Put("/api/files/{id}", s.handleReplaceFiles)
+
+		// Agent Channel Bus API (authenticated via scoped Bearer channel tokens)
+		r.Post("/api/channels/{ch}/handoffs", s.handleChannelPublishHandoff)
+		r.Get("/api/channels/{ch}/handoffs", s.handleChannelListHandoffs)
+		r.Get("/api/channels/{ch}/handoffs/{hid}", s.handleChannelGetHandoff)
+		r.Post("/api/channels/{ch}/handoffs/{hid}/claim", s.handleChannelClaimHandoff)
+		r.Post("/api/channels/{ch}/handoffs/{hid}/heartbeat", s.handleChannelHeartbeatHandoff)
+		r.Post("/api/channels/{ch}/handoffs/{hid}/complete", s.handleChannelCompleteHandoff)
+		r.Post("/api/channels/{ch}/handoffs/{hid}/fail", s.handleChannelFailHandoff)
+		r.Post("/api/channels/{ch}/handoffs/{hid}/approve", s.handleChannelApproveHandoff)
+		r.Post("/api/channels/{ch}/handoffs/{hid}/reject", s.handleChannelRejectHandoff)
 	})
 
 	// Admin surface: same-origin dashboard. No permissive CORS (cookies +
@@ -111,6 +122,8 @@ func New(db *sql.DB, baseURL string, staticFS fs.FS, blobs *blobstore.Store, adm
 		r.Get("/api/admin/session", s.handleAdminSession)
 		r.Post("/api/admin/login/owner-key", s.handleOwnerKeyLogin)
 		r.Post("/api/admin/logout", s.handleAdminLogout)
+		// HITL handoff-status probe (same-origin cookie OR approve Bearer token; no `*` CORS).
+		r.Get("/api/share/{id}/handoff-status", s.handleShareHandoffStatus)
 
 		// Protected admin API.
 		r.Group(func(r chi.Router) {
@@ -122,6 +135,17 @@ func New(db *sql.DB, baseURL string, staticFS fs.FS, blobs *blobstore.Store, adm
 			r.Get("/api/admin/{kind}/{id}/recovery-dek", s.handleAdminRecoveryDek)
 			r.Post("/api/admin/{kind}/{id}/reset-reshare", s.handleAdminResetReshare)
 			r.Delete("/api/admin/{kind}/{id}", s.handleAdminDelete)
+
+			// Channel & Handoff management (Phase 2)
+			r.Post("/api/admin/channels", s.handleAdminCreateChannel)
+			r.Get("/api/admin/channels", s.handleAdminListChannels)
+			r.Delete("/api/admin/channels/{ch}", s.handleAdminDeleteChannel)
+			r.Get("/api/admin/channels/{ch}/tokens", s.handleAdminListChannelTokens)
+			r.Post("/api/admin/channels/{ch}/tokens", s.handleAdminCreateChannelToken)
+			r.Delete("/api/admin/channels/{ch}/tokens/{tid}", s.handleAdminRevokeChannelToken)
+			r.Get("/api/admin/channels/{ch}/handoffs", s.handleAdminListChannelHandoffs)
+			r.Post("/api/admin/channels/{ch}/handoffs/{hid}/approve", s.handleAdminApproveHandoff)
+			r.Post("/api/admin/channels/{ch}/handoffs/{hid}/revoke", s.handleAdminRevokeHandoff)
 		})
 	})
 

@@ -320,5 +320,11 @@ export async function deleteExpired(env: Env): Promise<number> {
     }
     total += rows.length;
   }
+  try {
+    const hRes = await env.DB.prepare(`DELETE FROM handoffs WHERE expires_at <= ?`).bind(now).run();
+    total += hRes.meta?.changes ?? 0;
+  } catch {
+    // handoffs table may not exist yet before 0003 migration is applied
+  }
   return total;
 }

@@ -16,7 +16,10 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-const recoveryHKDFInfo = "agentgate/recovery-wrap/v2"
+const (
+	recoveryHKDFInfo  = "agentgate/recovery-wrap/v2"
+	recipientHKDFInfo = "agentgate/recipient-wrap/v2"
+)
 
 // RecovWrap is a DEK wrapped to a recovery public key via ECIES
 // (ephemeral ECDH-P256 -> HKDF-SHA256 -> AES-256-GCM). All fields are
@@ -27,16 +30,27 @@ type RecovWrap struct {
 	CT  string `json:"ct"`  // wrapped DEK
 }
 
+// RecipientWrap is a DEK wrapped to an agent recipient's P-256 public key via
+// ECIES using the domain-separated recipientHKDFInfo.
+type RecipientWrap struct {
+	KID string `json:"kid"` // 16-hex-char recipient key fingerprint
+	EPK string `json:"epk"` // ephemeral public key (uncompressed P-256 point, b64)
+	IV  string `json:"iv"`  // AES-GCM nonce (b64)
+	CT  string `json:"ct"`  // wrapped DEK (b64)
+}
+
 // Envelope is the v2 encrypted_data JSON: content encrypted under a random DEK,
-// with the DEK wrapped under the passphrase and (optionally) a recovery key.
+// with the DEK wrapped under the passphrase, (optionally) a recovery key, and
+// (optionally) one or more agent recipient public keys.
 type Envelope struct {
-	V          int        `json:"v"`
-	Ciphertext string     `json:"ciphertext"` // content, AES-256-GCM under DEK
-	IV         string     `json:"iv"`         // content nonce
-	Salt       string     `json:"salt"`       // PBKDF2 salt for the passphrase wrap
-	IVP        string     `json:"iv_p"`       // nonce for wrap_pass
-	WrapPass   string     `json:"wrap_pass"`  // DEK wrapped under KDF(passphrase, salt)
-	WrapRecov  *RecovWrap `json:"wrap_recov,omitempty"`
+	V              int             `json:"v"`
+	Ciphertext     string          `json:"ciphertext"` // content, AES-256-GCM under DEK
+	IV             string          `json:"iv"`         // content nonce
+	Salt           string          `json:"salt"`       // PBKDF2 salt for wrap_pass (or random 16B sentinel when passphrase-less)
+	IVP            string          `json:"iv_p,omitempty"`
+	WrapPass       string          `json:"wrap_pass,omitempty"` // DEK wrapped under KDF(passphrase, salt)
+	WrapRecov      *RecovWrap      `json:"wrap_recov,omitempty"`
+	WrapRecipients []RecipientWrap `json:"wrap_recipients,omitempty"`
 }
 
 func aesGCMSeal(key, plaintext []byte) (ct, nonce []byte, err error) {
@@ -67,8 +81,8 @@ func aesGCMOpen(key, nonce, ct []byte) ([]byte, error) {
 	return aead.Open(nil, nonce, ct, nil)
 }
 
-func hkdfKey(secret []byte) ([]byte, error) {
-	r := hkdf.New(sha256.New, secret, nil, []byte(recoveryHKDFInfo))
+func hkdfKeyWithInfo(secret []byte, info string) ([]byte, error) {
+	r := hkdf.New(sha256.New, secret, nil, []byte(info))
 	key := make([]byte, keyLen)
 	if _, err := io.ReadFull(r, key); err != nil {
 		return nil, err
@@ -111,14 +125,14 @@ func WrapDEKPassphrase(dek []byte, passphrase string) (salt, ivP, wrapPass strin
 		base64.StdEncoding.EncodeToString(ct), nil
 }
 
-func eciesWrap(recoveryPubB64 string, dek []byte) (RecovWrap, error) {
-	pubBytes, err := base64.StdEncoding.DecodeString(recoveryPubB64)
+func eciesWrapWithInfo(pubB64 string, dek []byte, info string) (RecovWrap, error) {
+	pubBytes, err := base64.StdEncoding.DecodeString(pubB64)
 	if err != nil {
-		return RecovWrap{}, fmt.Errorf("decode recovery pubkey: %w", err)
+		return RecovWrap{}, fmt.Errorf("decode public key: %w", err)
 	}
 	pub, err := ecdh.P256().NewPublicKey(pubBytes)
 	if err != nil {
-		return RecovWrap{}, fmt.Errorf("parse recovery pubkey: %w", err)
+		return RecovWrap{}, fmt.Errorf("parse public key: %w", err)
 	}
 	eph, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
@@ -128,7 +142,7 @@ func eciesWrap(recoveryPubB64 string, dek []byte) (RecovWrap, error) {
 	if err != nil {
 		return RecovWrap{}, fmt.Errorf("ecdh: %w", err)
 	}
-	wk, err := hkdfKey(ss)
+	wk, err := hkdfKeyWithInfo(ss, info)
 	if err != nil {
 		return RecovWrap{}, fmt.Errorf("hkdf: %w", err)
 	}
@@ -143,26 +157,28 @@ func eciesWrap(recoveryPubB64 string, dek []byte) (RecovWrap, error) {
 	}, nil
 }
 
-// RecoverDEK unwraps the DEK from a RecovWrap using the recovery private key
-// (PKCS8 DER, base64).
-func RecoverDEK(w RecovWrap, privB64 string) ([]byte, error) {
+func eciesWrap(recoveryPubB64 string, dek []byte) (RecovWrap, error) {
+	return eciesWrapWithInfo(recoveryPubB64, dek, recoveryHKDFInfo)
+}
+
+func eciesUnwrapWithInfo(epkB64, ivB64, ctB64, privB64, info string) ([]byte, error) {
 	der, err := base64.StdEncoding.DecodeString(privB64)
 	if err != nil {
-		return nil, fmt.Errorf("decode recovery privkey: %w", err)
+		return nil, fmt.Errorf("decode privkey: %w", err)
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
-		return nil, fmt.Errorf("parse recovery privkey: %w", err)
+		return nil, fmt.Errorf("parse privkey: %w", err)
 	}
 	ecdsaPriv, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok {
-		return nil, fmt.Errorf("recovery key is not an ECDSA/EC key")
+		return nil, fmt.Errorf("private key is not an ECDSA/EC key")
 	}
 	priv, err := ecdsaPriv.ECDH()
 	if err != nil {
-		return nil, fmt.Errorf("convert recovery privkey: %w", err)
+		return nil, fmt.Errorf("convert privkey: %w", err)
 	}
-	epkBytes, err := base64.StdEncoding.DecodeString(w.EPK)
+	epkBytes, err := base64.StdEncoding.DecodeString(epkB64)
 	if err != nil {
 		return nil, fmt.Errorf("decode epk: %w", err)
 	}
@@ -174,15 +190,15 @@ func RecoverDEK(w RecovWrap, privB64 string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ecdh: %w", err)
 	}
-	wk, err := hkdfKey(ss)
+	wk, err := hkdfKeyWithInfo(ss, info)
 	if err != nil {
 		return nil, fmt.Errorf("hkdf: %w", err)
 	}
-	iv, err := base64.StdEncoding.DecodeString(w.IV)
+	iv, err := base64.StdEncoding.DecodeString(ivB64)
 	if err != nil {
 		return nil, fmt.Errorf("decode iv: %w", err)
 	}
-	ct, err := base64.StdEncoding.DecodeString(w.CT)
+	ct, err := base64.StdEncoding.DecodeString(ctB64)
 	if err != nil {
 		return nil, fmt.Errorf("decode ct: %w", err)
 	}
@@ -191,6 +207,12 @@ func RecoverDEK(w RecovWrap, privB64 string) ([]byte, error) {
 		return nil, fmt.Errorf("unwrap dek: %w", err)
 	}
 	return dek, nil
+}
+
+// RecoverDEK unwraps the DEK from a RecovWrap using the recovery private key
+// (PKCS8 DER, base64).
+func RecoverDEK(w RecovWrap, privB64 string) ([]byte, error) {
+	return eciesUnwrapWithInfo(w.EPK, w.IV, w.CT, privB64, recoveryHKDFInfo)
 }
 
 // EncryptEnvelope encrypts plaintext into a v2 Envelope. A random 256-bit DEK
@@ -248,12 +270,8 @@ func UnwrapDEKPassphrase(env Envelope, passphrase string) ([]byte, error) {
 	return dek, nil
 }
 
-// DecryptEnvelope decrypts a v2 Envelope using the passphrase path.
-func DecryptEnvelope(env Envelope, passphrase string) (string, error) {
-	dek, err := UnwrapDEKPassphrase(env, passphrase)
-	if err != nil {
-		return "", err
-	}
+// DecryptContentWithDEK decrypts the ciphertext of an Envelope given its raw DEK.
+func DecryptContentWithDEK(env Envelope, dek []byte) (string, error) {
 	ivC, err := base64.StdEncoding.DecodeString(env.IV)
 	if err != nil {
 		return "", fmt.Errorf("decode iv: %w", err)
@@ -267,4 +285,16 @@ func DecryptEnvelope(env Envelope, passphrase string) (string, error) {
 		return "", fmt.Errorf("decrypt content: %w", err)
 	}
 	return string(pt), nil
+}
+
+// DecryptEnvelope decrypts a v2 Envelope using the passphrase path.
+func DecryptEnvelope(env Envelope, passphrase string) (string, error) {
+	if env.WrapPass == "" || env.IVP == "" {
+		return "", fmt.Errorf("envelope has no passphrase wrap")
+	}
+	dek, err := UnwrapDEKPassphrase(env, passphrase)
+	if err != nil {
+		return "", err
+	}
+	return DecryptContentWithDEK(env, dek)
 }

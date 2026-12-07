@@ -162,6 +162,9 @@ func DeleteExpired(db *sql.DB) (blobKeys []string, count int64, err error) {
 		}
 		rows.Close()
 	}
+	if hc, herr := DeleteExpiredHandoffs(db, now.Unix()); herr == nil {
+		count += hc
+	}
 	return blobKeys, count, nil
 }
 

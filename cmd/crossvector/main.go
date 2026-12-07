@@ -38,10 +38,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	agentKP, err := crypto.GenerateAgentKeypair()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "generate agent keypair: %v\n", err)
+		os.Exit(1)
+	}
+
 	const plaintext = "the quick brown fox — cross vector"
 	const passphrase = "oldpass"
 
-	env, err := crypto.EncryptEnvelope(plaintext, passphrase, pub)
+	env, err := crypto.EncryptEnvelopeWithOptions(plaintext, crypto.EnvelopeOptions{
+		Passphrase:  passphrase,
+		RecoveryPub: pub,
+		Recipients: []crypto.RecipientTarget{
+			{KID: agentKP.KID, EncPub: agentKP.EncPub},
+		},
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "encrypt envelope: %v\n", err)
 		os.Exit(1)

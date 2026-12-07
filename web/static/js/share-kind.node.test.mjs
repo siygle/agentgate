@@ -263,6 +263,18 @@ const doc = (content, extra) =>
 
   check("diff plan enables review", K.plan({ kind: "diff", files: [] }).review === true);
   check("documents plan enables review", K.plan({ kind: "documents", files: [] }).review === true);
+
+  // handoff bundles classify as handoff and render via the sandboxed files renderer.
+  const hp = {
+    kind: "handoff",
+    title: "Auth Spec",
+    handoff: { intent: "implement" },
+    files: [{ title: "spec.md", content: "# Spec" }],
+  };
+  check("handoff classifies as handoff", K.classify(hp) === "handoff");
+  const hplan = K.plan(hp);
+  check("handoff plans with files renderer", hplan.renderer === "files" && hplan.label === "handoff — Auth Spec");
+  check("handoff detects markdown feature", hplan.features && hplan.features.markdown === true);
 }
 
 console.log(`share-kind: ${checks} checks passed`);

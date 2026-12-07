@@ -17,7 +17,8 @@ import {
   type Kind,
 } from "./store";
 import { llmsTxt, llmsFullTxt } from "./llms";
-import adminApp from "./admin";
+import adminApp, { authenticateAdmin } from "./admin";
+import { channelsApp, handleShareHandoffStatus } from "./channels";
 import { SHARE_PATH, LEGACY_SHARE_PREFIXES } from "./routes";
 
 type Ctx = Context<{ Bindings: Env }>;
@@ -36,7 +37,8 @@ app.use("/api/diff", publicCors);
 app.use("/api/diff/*", publicCors);
 app.use("/api/files", publicCors);
 app.use("/api/files/*", publicCors);
-app.use("/api/share/*", publicCors);
+app.use("/api/share/:id", publicCors);
+app.use("/api/channels/*", publicCors);
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -127,6 +129,9 @@ app.get("/llms-full.txt", (c) =>
 // Owner dashboard: static shell + admin API sub-app (same-origin, no `*` CORS).
 app.on(["GET", "HEAD"], "/admin", (c) => servePage(c, "/views/admin.html"));
 app.route("/api/admin", adminApp);
+app.route("/api/channels", channelsApp);
+// HITL handoff-status probe (same-origin cookie OR approve Bearer token; excluded from `*` CORS).
+app.get("/api/share/:id/handoff-status", (c) => handleShareHandoffStatus(c, authenticateAdmin));
 
 // ---------------------------------------------------------------------------
 // API: create

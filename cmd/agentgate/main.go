@@ -90,6 +90,16 @@ func main() {
 		runPlan(args)
 	case "docs":
 		runDocs(args)
+	case "agent":
+		runAgent(args)
+	case "handoff":
+		runHandoff(args)
+	case "pull":
+		runPull(args)
+	case "inbox":
+		runInbox(args)
+	case "mcp":
+		runMCP(args)
 	case "list":
 		runList(args)
 	case "rekey":
@@ -118,6 +128,11 @@ Commands:
   artifact    [-s server] [-p passphrase|-R] [-t ttl|--no-expiry] <file|dir> Share an interactive React/JSX/TSX, SVG, or Mermaid artifact
   plan        [-s server] [-p passphrase|-R] [-t ttl|--no-expiry] <file|dir> Share an encrypted visual plan
   docs        [-s server] [-p passphrase|-R] [-t ttl|--no-expiry] <file|dir> Share encrypted generic documents
+  agent       init|whoami|pubkey|trust ...                                  Manage local agent identity & trusted peers
+  handoff     push --to <peer> [options] <paths...>                         Sign, encrypt & share an agent handoff bundle
+  pull        [-o dir] [--from peer] [--json] <id|url>                      Decrypt, verify & safely extract a handoff/share
+  inbox       list|claim|heartbeat|complete|fail|approve|reject|watch ...   Consume and manage queued channel handoffs
+  mcp         [setup --client auto|claude|...] | [--workdir dir]             Auto-configure MCP client(s) or run stdio MCP server
   list        [-m master] [--show-secrets] [--refresh] [-s server]          List shares created on this machine
   rekey       [-s server] [-p newpass] [-m master] <id|url>                  Reset a share's passphrase (re-key in place)
   key-gen     [key]                                                         Generate or set a passphrase
@@ -414,7 +429,7 @@ func recordShare(result *createResult, payload any, endpoint, displayMode, serve
 	}
 
 	master, _ := resolveMaster(masterFlag, false)
-	if master != "" {
+	if master != "" && passphrase != "" {
 		if blob, err := encryptPassphrase(passphrase, master); err == nil {
 			rec.PassphraseEnc = blob
 		} else {
@@ -427,7 +442,7 @@ func recordShare(result *createResult, payload any, endpoint, displayMode, serve
 		fmt.Fprintf(os.Stderr, "warning: could not update local registry: %v\n", err)
 		return
 	}
-	if master == "" && len(recsBefore) == 0 {
+	if passphrase != "" && master == "" && len(recsBefore) == 0 {
 		fmt.Fprintln(os.Stderr, "hint: set AGENTGATE_MASTER_PASSPHRASE (or -m) to also save each share's passphrase to your local registry — see `agentgate list`.")
 	}
 }
@@ -507,6 +522,8 @@ func printCreateResponse(body []byte, server string, displayMode string) *create
 		label = "Plan URL"
 	case "docs":
 		label = "Docs URL"
+	case "handoff":
+		label = "Handoff URL"
 	}
 	fmt.Printf("%-12s %s\n", label+":", previewURL)
 	if manageURL != "" {

@@ -17,6 +17,11 @@ Worker with `AGENTGATE_SERVER`.
 | `agentgate plan <file\|dir>` | Encrypt & share a visual plan bundle |
 | `agentgate webapp <dir>` | Encrypt & share a runnable static webapp |
 | `agentgate artifact <file\|dir>` | Encrypt & share an interactive React/JSX/TSX, SVG, or Mermaid artifact |
+| `agentgate agent init\|whoami\|pubkey\|trust ...` | Manage local Ed25519 + P-256 agent identity and trusted peer allowlist |
+| `agentgate handoff push --to <peer> <paths...>` | Sign, secret-scan, public-key encrypt & share an agent handoff bundle (optionally publish to `--channel`) |
+| `agentgate pull <id\|url> [-o dir] [--json]` | Decrypt, verify Ed25519 signature & safely extract a handoff/share |
+| `agentgate inbox list\|claim\|complete\|fail\|watch ...` | Poll, atomically claim, decrypt/verify, and complete queued channel handoffs |
+| `agentgate mcp [--workdir dir]` | Run built-in stdio MCP server exposing handoff and inbox tools to AI agents |
 | `agentgate list` | List shares this machine created |
 | `agentgate rekey <id\|url>` | Re-encrypt a share under a new passphrase |
 | `agentgate recovery-keygen` | Generate an offline recovery keypair (see [admin.md](admin.md)) |
@@ -31,6 +36,10 @@ Worker with `AGENTGATE_SERVER`.
 | — | `--no-expiry` | Create the share with indefinite retention enabled |
 | `AGENTGATE_MASTER_PASSPHRASE` | `-m, --master` | Unlocks passphrases stored in the local share registry |
 | `AGENTGATE_RECOVERY_PUBKEY` | — | Adds a recovery wrap to uploads — read [admin.md](admin.md) first |
+| `AGENTGATE_HOME` | — | Local state directory for `shares.json`, `identity.json`, and `trusted_agents.json` (default `~/.agentgate`) |
+| `AGENTGATE_IDENTITY_PASSPHRASE` | `--identity-pass` | Unlocks a passphrase-protected `identity.json` |
+| `AGENTGATE_CHANNEL` | `--channel` | Default channel ID for `handoff push` and `inbox` commands |
+| `AGENTGATE_CHANNEL_TOKEN` | `--token` | Scoped Bearer capability token for channel operations |
 
 `--no-expiry` is mutually exclusive with `-t/--ttl`.
 
@@ -84,6 +93,32 @@ the bundle, plus a local-only review-notes panel.
 Designed for Agent-Native-style `/visual-plan` output in local-files form. MDX components
 (`Callout`, `DataModel`, `Endpoint`, `Mermaid`, `Diagram`, `FileTree`, `AnnotatedCode`,
 `Diff`, `Checklist`, `QuestionForm`) are rendered by the doc renderer.
+
+### `handoff` & `pull` — agent-to-agent encrypted handoffs
+
+Use `agent`, `handoff push`, and `pull` to pass files and structured context
+between agents without sharing a single global passphrase:
+
+```bash
+# 1. Each agent initializes its own Ed25519 + P-256 identity
+agentgate agent init --name architect
+agentgate agent pubkey   # outputs agpub1:... public card
+
+# 2. Exchange public cards and explicitly trust each peer
+agentgate agent trust add coder-b agpub1:...
+
+# 3. Architect signs, secret-scans, and encrypts a handoff specifically for coder-b
+agentgate handoff push --to coder-b --intent implement --summary "Build auth middleware" ./spec.md
+# Add -p / -R if a human should also preview the handoff in /s/{id}
+
+# 4. Receiving agent decrypts, verifies signature against trusted_agents, and safely extracts
+agentgate pull https://your-domain.com/s/ABC123 --from architect -o ./inbox --json
+```
+
+Security defaults:
+- **Fail-closed verification:** `pull` rejects unsigned shares or unknown senders unless `--allow-unverified` is passed.
+- **Safe extraction:** rejects absolute paths, `..`, backslashes, symlinks, `.git/**`, overwrites (without `--force`), and writes files with non-executable mode `0644`.
+- **Pre-upload secret scan:** `handoff push` blocks `.env`, private keys, and high-signal API tokens by default (respects `.agentgateignore`, override with `--allow-secrets`, preview with `--dry-run`).
 
 ### `webapp` — runnable prototype
 

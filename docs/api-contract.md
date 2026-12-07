@@ -264,3 +264,37 @@ self-hosted-tool defaults: `Access-Control-Allow-Origin: *`, methods
 The **admin surface** (`/admin`, `/api/admin/*`) is same-origin and cookie-authenticated:
 it is deliberately excluded from the permissive CORS and carries no
 `Access-Control-Allow-Origin` header.
+
+## Agent Channel Bus (Phase 2)
+
+Zero-knowledge routing channels for asynchronous agent-to-agent handoffs. The server stores only opaque channel IDs, SHA-256 token hashes, share IDs, recipient key fingerprints, status, and lease timestamps — never plaintext manifests, filenames, or prompts.
+
+### Admin channel management (same-origin, requires admin session)
+
+- `POST /api/admin/channels` — creates a channel (`{ id?, label?, require_approval?, default_ttl_sec? }`) and mints initial scoped tokens (`publish`, `consume`, `approve`, `admin`, returned once). `201 Created`.
+- `GET /api/admin/channels` — lists channels with live queue and active token counts.
+- `DELETE /api/admin/channels/{ch}` — deletes a channel, its tokens, and its handoff queue entries.
+- `GET /api/admin/channels/{ch}/tokens` — lists token metadata (never plaintext or hash).
+- `POST /api/admin/channels/{ch}/tokens` — mints a scoped token (`{ scopes: ["publish"|"consume"|"approve"|"admin"], label? }`). `201 Created`.
+- `DELETE /api/admin/channels/{ch}/tokens/{tid}` — immediately revokes a token.
+- `GET /api/admin/channels/{ch}/handoffs` — lists queued handoffs (`status`, `recipient_kid`, `limit`).
+- `POST /api/admin/channels/{ch}/handoffs/{hid}/approve` — transitions `awaiting_approval` → `pending`.
+- `POST /api/admin/channels/{ch}/handoffs/{hid}/revoke` — marks handoff `rejected` and immediately revokes its underlying share.
+
+### Channel handoff endpoints (`/api/channels/{ch}/handoffs*`, Bearer channel token auth)
+
+All endpoints require `Authorization: Bearer <channel_token>` bound to `{ch}` (`401` if missing/invalid/revoked, `403` if wrong channel or insufficient scope; `admin` scope satisfies all scopes):
+
+- `POST /api/channels/{ch}/handoffs` (scope: `publish`) — registers an encrypted `file_bundles` `share_id` with optional `parent_handoff_id`, `recipient_kid`, `requires_approval`, `burn_on_complete`, `expires_in_seconds`. Initial status is `awaiting_approval` if channel or item requires approval, else `pending`. `201 Created`.
+- `GET /api/channels/{ch}/handoffs` (scope: `consume`, `approve`, or `publish`) — lists active handoffs (`?status=all|pending|claimed|awaiting_approval|completed|failed|rejected&recipient_kid=&limit=`). Expired leases project as `status: "pending"` so workers can reclaim them.
+- `GET /api/channels/{ch}/handoffs/{hid}` (scope: `consume`, `approve`, or `publish`) — fetches one handoff's status.
+- `POST /api/channels/{ch}/handoffs/{hid}/claim` (scope: `consume`) — atomically acquires a lease (`lease_seconds` 10–3600, default 300) and returns a one-time `claim_token`. Returns `409 Conflict` if `awaiting_approval`, already leased, or terminal.
+- `POST /api/channels/{ch}/handoffs/{hid}/heartbeat` (scope: `consume` + `claim_token`) — extends `lease_until`.
+- `POST /api/channels/{ch}/handoffs/{hid}/complete` (scope: `consume` + `claim_token`) — marks `completed` with optional `result_share_id`; if `burn_on_complete` is set, immediately revokes the underlying share (`GET /api/share/{share_id}` → `404`).
+- `POST /api/channels/{ch}/handoffs/{hid}/fail` (scope: `consume` + `claim_token`) — marks `failed`, or releases back to `pending` when `requeue: true`.
+- `POST /api/channels/{ch}/handoffs/{hid}/approve` (scope: `approve`) — transitions `awaiting_approval` → `pending`.
+- `POST /api/channels/{ch}/handoffs/{hid}/reject` (scope: `approve`) — transitions to `rejected` and revokes the underlying share unless `revoke_share: false`.
+
+### HITL Approval Status Probe (Phase 3)
+
+- `GET /api/share/{id}/handoff-status` (same-origin, excluded from `*` CORS) — used by the `/s/{id}` host chrome to render the Approval Banner. Returns `200 OK` (`{ handoff, auth_mode: "admin" | "token" }`) ONLY when the caller presents a valid admin session or a Bearer `approve`-scoped channel token matching the handoff's channel; returns `404` otherwise so unauthenticated visitors cannot probe channel membership.

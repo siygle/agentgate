@@ -697,6 +697,158 @@
   //   allowEval  whether the frame needs 'unsafe-eval' (MDX compilation does)
   //   feedback   show the review-notes panel
   //   exportKind value for the export control's `kind`
+  function getFragmentParam(name) {
+    var hash = window.location.hash || "";
+    if (!hash) return null;
+    var trimmed = hash.charAt(0) === "#" ? hash.substring(1) : hash;
+    var parts = trimmed.split("&");
+    for (var i = 0; i < parts.length; i++) {
+      var kv = parts[i].split("=");
+      if (kv[0] === name && kv[1]) {
+        try { return decodeURIComponent(kv[1]); } catch (e) { return kv[1]; }
+      }
+    }
+    return null;
+  }
+
+  // sanitizeHashForSandbox removes sensitive host-only capability tokens
+  // (#owner=..., #approve=...) before passing location.hash into the untrusted
+  // iframe, so framed share content can never read them.
+  function sanitizeHashForSandbox(rawHash) {
+    if (!rawHash) return "";
+    var trimmed = rawHash.charAt(0) === "#" ? rawHash.substring(1) : rawHash;
+    var kept = trimmed.split("&").filter(function (part) {
+      var k = part.split("=")[0];
+      return k !== "owner" && k !== "approve";
+    });
+    return kept.length ? "#" + kept.join("&") : "";
+  }
+
+  // mountHandoffApprovalBanner probes GET /api/share/{id}/handoff-status using
+  // either an active same-origin admin session or #approve=<token> in the URL
+  // fragment. Runs strictly in the host chrome (never inside the iframe).
+  function mountHandoffApprovalBanner(container, shareId) {
+    if (!shareId || shareId === "unknown") return;
+    var approveToken = getFragmentParam("approve");
+    var headers = {};
+    if (approveToken) headers["Authorization"] = "Bearer " + approveToken;
+
+    fetch("/api/share/" + encodeURIComponent(shareId) + "/handoff-status", {
+      method: "GET",
+      credentials: "same-origin",
+      headers: headers,
+    })
+      .then(function (resp) {
+        if (!resp.ok) return null;
+        return resp.json().catch(function () { return null; });
+      })
+      .then(function (body) {
+        if (!body || !body.success || !body.data || !body.data.handoff) return;
+        var h = body.data.handoff;
+        var authMode = body.data.auth_mode;
+        if (h.status !== "awaiting_approval") return;
+
+        var banner = el("div", "hitl-approval-banner");
+        banner.style.display = "flex";
+        banner.style.flexWrap = "wrap";
+        banner.style.alignItems = "center";
+        banner.style.justifyContent = "space-between";
+        banner.style.gap = "0.75rem";
+        banner.style.padding = "0.75rem 1rem";
+        banner.style.borderBottom = "1px solid var(--border)";
+        banner.style.background = "color-mix(in srgb, var(--accent) 10%, var(--bg-secondary))";
+        banner.style.fontSize = "0.86rem";
+
+        var info = el("div");
+        var strong = el("strong", null, t("hitl.bannerTitle", null, "Agent Handoff Awaiting Approval"));
+        var detail = el(
+          "div",
+          null,
+          t(
+            "hitl.bannerDetail",
+            { channel: h.channel_id, id: h.id },
+            "Channel: " + h.channel_id + " · Handoff: " + h.id + " — Inspect the sandboxed content below before unlocking it for downstream agents."
+          )
+        );
+        detail.style.color = "var(--fg-muted)";
+        detail.style.fontSize = "0.8rem";
+        info.appendChild(strong);
+        info.appendChild(detail);
+
+        var actions = row("0.5rem");
+        var statusMsg = el("span");
+        statusMsg.style.fontSize = "0.82rem";
+
+        var approveBtn = el("button", "btn", t("hitl.approve", null, "Approve for Agent"));
+        approveBtn.type = "button";
+        approveBtn.style.background = "var(--accent)";
+        approveBtn.style.borderColor = "var(--accent)";
+        approveBtn.style.color = "#fff";
+
+        var rejectBtn = el("button", "btn", t("hitl.reject", null, "Reject & Revoke"));
+        rejectBtn.type = "button";
+        rejectBtn.style.color = "var(--danger)";
+        rejectBtn.style.borderColor = "var(--danger)";
+
+        function callDecision(kind) {
+          approveBtn.disabled = true;
+          rejectBtn.disabled = true;
+          statusMsg.textContent = t("hitl.submitting", null, "Submitting…");
+          var url;
+          var reqHeaders = { "Content-Type": "application/json" };
+          var payload = {};
+          if (authMode === "token" && approveToken) {
+            url = "/api/channels/" + encodeURIComponent(h.channel_id) + "/handoffs/" + encodeURIComponent(h.id) + "/" + kind;
+            reqHeaders["Authorization"] = "Bearer " + approveToken;
+            if (kind === "reject") payload = { revoke_share: true };
+          } else {
+            var adminAction = kind === "approve" ? "approve" : "revoke";
+            url = "/api/admin/channels/" + encodeURIComponent(h.channel_id) + "/handoffs/" + encodeURIComponent(h.id) + "/" + adminAction;
+          }
+          fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: reqHeaders,
+            body: JSON.stringify(payload),
+          })
+            .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
+            .then(function (res) {
+              if (!res.ok || !res.body || !res.body.success) {
+                throw new Error((res.body && res.body.error) || "Action failed");
+              }
+              approveBtn.remove();
+              rejectBtn.remove();
+              if (kind === "approve") {
+                statusMsg.textContent = t("hitl.approved", null, "Approved — unlocked for downstream agent.");
+                statusMsg.style.color = "var(--success)";
+              } else {
+                statusMsg.textContent = t("hitl.rejected", null, "Rejected & share revoked.");
+                statusMsg.style.color = "var(--danger)";
+              }
+            })
+            .catch(function (err) {
+              approveBtn.disabled = false;
+              rejectBtn.disabled = false;
+              statusMsg.textContent = (err && err.message) || "Failed";
+              statusMsg.style.color = "var(--danger)";
+            });
+        }
+
+        approveBtn.addEventListener("click", function () { callDecision("approve"); });
+        rejectBtn.addEventListener("click", function () { callDecision("reject"); });
+
+        actions.appendChild(statusMsg);
+        actions.appendChild(approveBtn);
+        actions.appendChild(rejectBtn);
+        banner.appendChild(info);
+        banner.appendChild(actions);
+        container.appendChild(banner);
+      })
+      .catch(function () {
+        // Ignore network errors — banner is strictly progressive enhancement.
+      });
+  }
+
   function render(data, expiresAt, config) {
     var app = document.getElementById("app");
     var Sandbox = window.AgentGateSandbox;
@@ -743,6 +895,10 @@
     headerEl.appendChild(headerRight);
     viewer.appendChild(headerEl);
 
+    var approvalSlot = el("div");
+    viewer.appendChild(approvalSlot);
+    mountHandoffApprovalBanner(approvalSlot, shareId);
+
     var workspace = el("div", "shell-workspace");
     var frameHost = el("div", "shell-frame-host");
     workspace.appendChild(frameHost);
@@ -774,7 +930,7 @@
         features: nextFeatures,
         allowEval: nextAllowEval,
         settings: Settings ? Settings.describe() : null,
-        hash: location.hash || "",
+        hash: sanitizeHashForSandbox(location.hash || ""),
         prefs: loadPrefs(config.renderer),
       });
     }

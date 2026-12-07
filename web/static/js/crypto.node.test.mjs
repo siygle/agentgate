@@ -85,6 +85,11 @@ async function main() {
 
   assert.equal(typeof C.randomPassphrase(), "string");
   assert.ok(C.randomPassphrase().length >= 16);
+
+  // recipient-only v2 envelope (no wrap_pass) rejects with a clear message.
+  const agentOnly = { v: 2, ciphertext: env.ciphertext, iv: env.iv, salt: env.salt, wrap_recipients: [{ kid: "0123456789abcdef", epk: "x", iv: "y", ct: "z" }] };
+  await assert.rejects(() => C.decryptShare(agentOnly, "pw"), /agent keys only/);
+
   console.log("crypto.node.test: OK");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

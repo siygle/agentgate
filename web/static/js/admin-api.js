@@ -68,6 +68,33 @@
     },
     remove: function (kind, id) {
       return req("DELETE", "/api/admin/" + kind + "/" + encodeURIComponent(id));
+    },
+    listChannels: function () {
+      return req("GET", "/api/admin/channels");
+    },
+    createChannel: function (body) {
+      return req("POST", "/api/admin/channels", body || {});
+    },
+    deleteChannel: function (ch) {
+      return req("DELETE", "/api/admin/channels/" + encodeURIComponent(ch));
+    },
+    listChannelTokens: function (ch) {
+      return req("GET", "/api/admin/channels/" + encodeURIComponent(ch) + "/tokens");
+    },
+    createChannelToken: function (ch, body) {
+      return req("POST", "/api/admin/channels/" + encodeURIComponent(ch) + "/tokens", body || {});
+    },
+    revokeChannelToken: function (ch, tid) {
+      return req("DELETE", "/api/admin/channels/" + encodeURIComponent(ch) + "/tokens/" + encodeURIComponent(tid));
+    },
+    listChannelHandoffs: function (ch, params) {
+      return req("GET", "/api/admin/channels/" + encodeURIComponent(ch) + "/handoffs" + query(params || {}));
+    },
+    approveChannelHandoff: function (ch, hid) {
+      return req("POST", "/api/admin/channels/" + encodeURIComponent(ch) + "/handoffs/" + encodeURIComponent(hid) + "/approve", {});
+    },
+    revokeChannelHandoff: function (ch, hid) {
+      return req("POST", "/api/admin/channels/" + encodeURIComponent(ch) + "/handoffs/" + encodeURIComponent(hid) + "/revoke", {});
     }
   };
 })();

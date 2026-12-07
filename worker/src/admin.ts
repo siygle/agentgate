@@ -34,6 +34,7 @@ import {
   parseCookie,
 } from "./session";
 import { cfAccessEnabled, getCfAccessVerifier } from "./cf-access";
+import { registerAdminChannelRoutes } from "./channels";
 
 type Ctx = Context<{ Bindings: Env }>;
 
@@ -67,7 +68,7 @@ function enabledMethods(env: Env): string[] {
 
 // authenticateAdmin returns the auth method used, or null. CF Access JWT is
 // checked before the session cookie.
-async function authenticateAdmin(c: Ctx): Promise<string | null> {
+export async function authenticateAdmin(c: Ctx): Promise<string | null> {
   if (cfAccessEnabled(c.env)) {
     const jwt = c.req.header("Cf-Access-Jwt-Assertion");
     if (jwt) {
@@ -228,6 +229,10 @@ admin.get("/shares", requireAdmin, async (c) => {
   });
   return ok(c, { items, total: res.total, limit, offset });
 });
+
+// Register static /channels* routes BEFORE the /:kind/:id wildcard routes so
+// DELETE /api/admin/channels/:ch is never shadowed by DELETE /:kind/:id.
+registerAdminChannelRoutes(admin, requireAdmin, checkOrigin);
 
 admin.patch("/:kind/:id", requireAdmin, async (c) => {
   const kind = kindParam(c);
