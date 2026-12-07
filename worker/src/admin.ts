@@ -47,13 +47,16 @@ function fail(c: Ctx, error: string, status: ContentfulStatusCode) {
 
 // --- config accessors (Worker has no persistent server object) ---
 function sessionSecret(env: Env): string {
-  return env.SESSION_SECRET ?? "";
+  return (env.SESSION_SECRET ?? env.AGENTGATE_SESSION_SECRET ?? "").trim();
+}
+function ownerKey(env: Env): string {
+  return (env.OWNER_KEY ?? env.AGENTGATE_OWNER_KEY ?? "").trim();
 }
 function adminEnabled(env: Env): boolean {
   return sessionSecret(env) !== "";
 }
 function sessionTTL(env: Env): number {
-  const n = parseInt(env.SESSION_TTL ?? "", 10);
+  const n = parseInt(env.SESSION_TTL ?? env.AGENTGATE_SESSION_TTL ?? "", 10);
   return Number.isFinite(n) && n > 0 ? n : 12 * 3600;
 }
 function secureCookies(env: Env): boolean {
@@ -61,7 +64,7 @@ function secureCookies(env: Env): boolean {
 }
 function enabledMethods(env: Env): string[] {
   const m: string[] = [];
-  if (env.OWNER_KEY) m.push("owner-key");
+  if (ownerKey(env)) m.push("owner-key");
   if (cfAccessEnabled(env)) m.push("cf-access");
   return m;
 }
@@ -171,7 +174,7 @@ admin.post("/logout", (c) => {
 
 admin.post("/login/owner-key", async (c) => {
   c.header("Cache-Control", "no-store");
-  const key = c.env.OWNER_KEY ?? "";
+  const key = ownerKey(c.env);
   if (!adminEnabled(c.env) || !key) return fail(c, "owner-key login disabled", 404);
   if (!checkOrigin(c)) return fail(c, "bad origin", 403);
   const ip = c.req.header("CF-Connecting-IP") ?? "anon";

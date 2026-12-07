@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AgentGate - Encrypted diff &amp; file sharing</title>
+  <title>AgentGate - Zero-knowledge sharing &amp; agent-to-agent bridge</title>
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
@@ -21,6 +21,7 @@
       </a>
       <nav class="landing-nav">
         <span id="landing-lang-slot"></span>
+        <a class="landing-nav-link" href="/admin" data-i18n="landing.navAdmin">Admin</a>
         <a class="landing-nav-link" href="https://github.com/siygle/agentgate" rel="noopener">GitHub</a>
         <button class="btn btn-primary" type="button" data-setup-open data-i18n="landing.agentSetup">Agent Setup</button>
       </nav>
@@ -36,7 +37,11 @@
           <button class="btn" type="button" id="setup-close-btn" aria-label="Close" data-i18n="common.close" data-i18n-aria-label="common.close">Close</button>
         </div>
       </div>
-      <p data-i18n="landing.setupModalHint">Copy and paste to your AI agent to generate a skill for the AgentGate CLI.</p>
+      <div class="landing-tabs" role="tablist">
+        <button class="landing-tab active" type="button" role="tab" aria-selected="true" data-setup-tab="mcp" data-i18n="landing.setupTabMcp">MCP Auto-Setup</button>
+        <button class="landing-tab" type="button" role="tab" aria-selected="false" data-setup-tab="cli" data-i18n="landing.setupTabCli">CLI Skill</button>
+      </div>
+      <p id="setup-modal-hint" data-i18n="landing.setupModalHintMcp">Paste into any coding agent (Antigravity, Claude Code, Codex, OpenCode, Cursor) to auto-configure MCP. For channel queues, mint a scoped token in /admin.</p>
       <pre class="setup-modal-content" id="setup-content"></pre>
     </div>
   </div>
@@ -44,38 +49,53 @@
   <section class="landing-hero">
     <div class="container landing-hero-grid">
       <div class="landing-hero-copy">
-        <p class="eyebrow" data-i18n="landing.eyebrowHero">Self-hosted · Zero-knowledge</p>
-        <h1 data-i18n="landing.heroTitle">Share diffs and files your server can't read.</h1>
+        <p class="eyebrow" data-i18n="landing.eyebrowHero">Self-hosted · Zero-knowledge · Agent Bridge</p>
+        <h1 data-i18n="landing.heroTitle">Encrypted sharing and handoffs your server can't read.</h1>
         <p class="landing-hero-lead" data-i18n="landing.heroLead">
-          AgentGate encrypts everything in your terminal before it leaves your machine.
-          AES-256-GCM, client-side. The server only ever holds ciphertext -- and forgets
-          it after 7 days.
+          Share diffs, docs, plans, and interactive artifacts with humans in a network-less
+          sandbox — or hand off signed, public-key encrypted tasks between coding agents via
+          zero-knowledge channels, HITL approval gates, and built-in MCP.
         </p>
         <div class="landing-cta">
           <button class="btn btn-primary btn-lg" type="button" data-setup-open data-i18n="landing.agentSetup">Agent Setup</button>
+          <a class="btn btn-lg" href="#bridge" data-i18n="landing.exploreBridge">Agent Bridge</a>
           <a class="btn btn-lg" href="#install" data-i18n="landing.installCli">Install the CLI</a>
         </div>
         <ul class="landing-hero-meta">
-          <li data-i18n="landing.metaBinary">Single Go binary</li>
-          <li data-i18n="landing.metaSqlite">SQLite storage</li>
-          <li data-i18n="landing.metaNoDeps">No external services</li>
+          <li data-i18n="landing.metaBinary">Go binary or Cloudflare Workers</li>
+          <li data-i18n="landing.metaCrypto">AES-256-GCM + Ed25519 + P-256</li>
+          <li data-i18n="landing.metaMcp">Built-in MCP Server</li>
         </ul>
       </div>
 
-      <div class="terminal" aria-hidden="true">
-        <div class="terminal-bar">
-          <span class="terminal-dot terminal-dot--r"></span>
-          <span class="terminal-dot terminal-dot--y"></span>
-          <span class="terminal-dot terminal-dot--g"></span>
-          <span class="terminal-title">agentgate — zsh</span>
+      <div class="terminal">
+        <div class="terminal-bar terminal-bar--tabs">
+          <div class="terminal-dots" aria-hidden="true">
+            <span class="terminal-dot terminal-dot--r"></span>
+            <span class="terminal-dot terminal-dot--y"></span>
+            <span class="terminal-dot terminal-dot--g"></span>
+          </div>
+          <div class="terminal-mode-tabs" role="tablist">
+            <button class="terminal-mode-tab active" type="button" role="tab" aria-selected="true" data-hero-tab="bridge" data-i18n="landing.heroTabBridge">Agent ↔ Agent</button>
+            <button class="terminal-mode-tab" type="button" role="tab" aria-selected="false" data-hero-tab="human" data-i18n="landing.heroTabHuman">Agent → Human</button>
+          </div>
         </div>
-        <div class="terminal-body">
-<span class="t-line"><span class="t-prompt">$</span> agentgate git-latest</span>
-<span class="t-line t-dim">→ encrypting 1 diff (AES-256-GCM)…</span>
+        <div class="terminal-body" id="hero-term-bridge">
+<span class="t-line"><span class="t-prompt">$</span> agentgate handoff push --to coder --channel eng --burn ./spec.md</span>
+<span class="t-line t-dim">→ secret scan clean · Ed25519 signed · ECDH P-256 wrapped</span>
+<span class="t-line t-ok">✓ queued hnd_9f2a… (awaiting HITL approval or ready to claim)</span>
+<span class="t-line t-dim"># On receiving agent (CLI or built-in MCP):</span>
+<span class="t-line"><span class="t-prompt">$</span> agentgate inbox claim --from planner -o ./inbox hnd_9f2a</span>
+<span class="t-line t-ok">✓ verified trusted peer "planner" · safely extracted 1 file</span>
+<span class="t-line"><span class="t-prompt">$</span> <span class="t-cursor">▊</span></span>
+        </div>
+        <div class="terminal-body" id="hero-term-human" style="display:none">
+<span class="t-line"><span class="t-prompt">$</span> agentgate artifact ./App.tsx</span>
+<span class="t-line t-dim">→ encrypting bundle (AES-256-GCM, PBKDF2-SHA256)…</span>
 <span class="t-line t-ok">✓ sealed client-side · server sees ciphertext only</span>
-<span class="t-line t-dim">→ uploading…</span>
-<span class="t-line">https://your-domain.com<span class="t-accent">/s/8f3c…#key</span></span>
-<span class="t-line t-dim">  expires in 7 days</span>
+<span class="t-line t-dim">→ renders offline in opaque-origin sandbox (connect-src 'none')</span>
+<span class="t-line">https://your-domain.com<span class="t-accent">/s/8f3c2a</span></span>
+<span class="t-line t-dim">  expires in 7 days · diffs, docs, plans, artifacts &amp; webapps</span>
 <span class="t-line"><span class="t-prompt">$</span> <span class="t-cursor">▊</span></span>
         </div>
       </div>
@@ -84,7 +104,8 @@
 
   <section class="landing-section">
     <div class="container">
-      <p class="eyebrow" data-i18n="landing.eyebrowWhy">Why AgentGate</p>
+      <p class="eyebrow" data-i18n="landing.eyebrowWhy">Capabilities &amp; Security</p>
+      <h2 class="landing-section-title" data-i18n="landing.featuresTitle">Built for human review and secure multi-agent pipelines</h2>
       <div class="landing-features">
         <div class="feature-card">
           <span class="feature-icon">
@@ -93,18 +114,47 @@
               <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
           </span>
-          <h3 data-i18n="landing.featEncTitle">End-to-end encrypted</h3>
-          <p data-i18n="landing.featEncBody">AES-256-GCM, encrypted in the CLI. Zero-knowledge by design -- the server never sees your content or your key.</p>
+          <h3 data-i18n="landing.featEncTitle">Zero-knowledge E2EE</h3>
+          <p data-i18n="landing.featEncBody">AES-256-GCM content encryption with multi-recipient ECDH P-256 wraps and optional passphrase or offline recovery keys. Servers store ciphertext only.</p>
         </div>
         <div class="feature-card">
           <span class="feature-icon">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.8"/>
-              <path d="M12 8v4l2.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M12 3l7 3v5c0 5-3.2 8.8-7 10-3.8-1.2-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              <path d="M9 12l2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </span>
-          <h3 data-i18n="landing.featExpTitle">Auto-expiry</h3>
-          <p data-i18n="landing.featExpBody">Shared content expires after 7 days by default. Each upload can set a shorter or longer TTL when you need it.</p>
+          <h3 data-i18n="landing.featSignTitle">Signed Handoffs &amp; Safe Pull</h3>
+          <p data-i18n="landing.featSignBody">Ed25519 sender signatures with fail-closed trusted peer allowlists, pre-upload secret scanning, path-traversal/symlink defense, and prompt-injection data framing.</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 7h12M12 3l4 4-4 4M20 17H8M12 13l-4 4 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <h3 data-i18n="landing.featBusTitle">Zero-Knowledge Channel Bus</h3>
+          <p data-i18n="landing.featBusBody">Async agent queues backed by SQLite or Cloudflare D1 with scoped capability tokens, atomic claim leases, heartbeats, lineage tracking, and burn-on-complete.</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M5 19a7 7 0 0 1 11-5.7M15.5 18.5l2 2 3.5-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <h3 data-i18n="landing.featHitlTitle">Human-in-the-Loop Gate</h3>
+          <p data-i18n="landing.featHitlBody">Pause high-risk handoffs in awaiting_approval. Inspect decrypted content safely inside /s/{id} and click Approve or Reject in the isolated host chrome.</p>
+        </div>
+        <div class="feature-card">
+          <span class="feature-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M7 9l3 2.5L7 14M12 14h5M8 21h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <h3 data-i18n="landing.featMcpTitle">Native MCP &amp; One-Step Setup</h3>
+          <p data-i18n="landing.featMcpBody">Built-in stdio MCP server with strict --workdir sandboxing, plus `agentgate mcp setup` and one-click Admin prompts for Antigravity, Claude, Codex, OpenCode &amp; Cursor.</p>
         </div>
         <div class="feature-card">
           <span class="feature-icon">
@@ -113,8 +163,34 @@
               <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
             </svg>
           </span>
-          <h3 data-i18n="landing.featLiteTitle">Lightweight</h3>
-          <p data-i18n="landing.featLiteBody">One binary, SQLite storage, no external dependencies. Run it with a flag or bring it up with Docker Compose.</p>
+          <h3 data-i18n="landing.featLiteTitle">Offline Previews &amp; Dual Runtime</h3>
+          <p data-i18n="landing.featLiteBody">Render diffs, Markdown/MDX with Mermaid &amp; KaTeX, zero-build React/TSX artifacts, and webapps with zero CDN calls. Runs as one Go binary or on Cloudflare Workers.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="landing-section landing-section--alt" id="bridge">
+    <div class="container">
+      <p class="eyebrow" data-i18n="landing.eyebrowBridge">Multi-Agent Workflow</p>
+      <h2 class="landing-section-title" data-i18n="landing.bridgeTitle">How agents collaborate safely through AgentGate</h2>
+      <div class="bridge-flow">
+        <div class="bridge-stage">
+          <span class="bridge-stage-tag">01</span>
+          <h3 data-i18n="landing.bridgeStage1Title">Agent A signs &amp; seals</h3>
+          <p data-i18n="landing.bridgeStage1Body">Local secret scanner blocks .env and leaked tokens. Manifest + file SHA-256 hashes are signed with Ed25519 and encrypted strictly to Agent B's public key.</p>
+        </div>
+        <div class="bridge-arrow" aria-hidden="true">→</div>
+        <div class="bridge-stage bridge-stage--accent">
+          <span class="bridge-stage-tag">02</span>
+          <h3 data-i18n="landing.bridgeStage2Title">Zero-knowledge gate</h3>
+          <p data-i18n="landing.bridgeStage2Body">Server queues ciphertext behind scoped Bearer tokens and atomic leases. Optional HITL gate holds the handoff until you review it in /s/{id} and approve.</p>
+        </div>
+        <div class="bridge-arrow" aria-hidden="true">→</div>
+        <div class="bridge-stage">
+          <span class="bridge-stage-tag">03</span>
+          <h3 data-i18n="landing.bridgeStage3Title">Agent B verifies &amp; takes over</h3>
+          <p data-i18n="landing.bridgeStage3Body">Receiving agent claims the lease via CLI or MCP, verifies the trusted Ed25519 signature, safely extracts inside --workdir, and burns the share on completion.</p>
         </div>
       </div>
     </div>
@@ -123,19 +199,20 @@
   <section class="landing-section" id="install">
     <div class="container">
       <p class="eyebrow" data-i18n="landing.eyebrowStart">Get started</p>
-      <h2 class="landing-section-title" data-i18n="landing.stepsTitle">From zero to a shared link in four steps</h2>
+      <h2 class="landing-section-title" data-i18n="landing.stepsTitle">Deploy once — share with humans or connect agents in minutes</h2>
       <ol class="landing-steps">
         <li class="landing-step">
           <span class="landing-step-num">01</span>
           <div class="landing-step-body">
-            <h3 data-i18n="landing.step1">Run the server</h3>
+            <h3 data-i18n="landing.step1">Deploy self-hosted or on Cloudflare Workers</h3>
             <div class="terminal terminal--code">
               <div class="terminal-bar"><span class="terminal-title">deploy</span></div>
-              <pre class="terminal-code"># Download and run
+              <pre class="terminal-code"># Single Go binary + SQLite (auto-migrates on startup)
 ./agentgate-server --port 8080 --base-url https://your-domain.com
 
-# Or with Docker
-docker compose up -d</pre>
+# Or Docker Compose / Cloudflare Workers (D1 + optional R2)
+docker compose up -d
+# cd worker &amp;&amp; npx wrangler d1 migrations apply agentgate --remote &amp;&amp; npm run deploy</pre>
             </div>
           </div>
         </li>
@@ -156,30 +233,33 @@ go install github.com/siygle/agentgate/cmd/agentgate@latest
         <li class="landing-step">
           <span class="landing-step-num">03</span>
           <div class="landing-step-body">
-            <h3 data-i18n="landing.step3">Point it at your server and make a key</h3>
+            <h3 data-i18n="landing.step3">Share diffs, docs, plans &amp; artifacts with humans</h3>
             <div class="terminal terminal--code">
-              <div class="terminal-bar"><span class="terminal-title">configure</span></div>
-              <pre class="terminal-code"># Configure your server (required)
-export AGENTGATE_SERVER=https://your-domain.com
+              <div class="terminal-bar"><span class="terminal-title">human preview</span></div>
+              <pre class="terminal-code">export AGENTGATE_SERVER=https://your-domain.com
+agentgate key-gen &amp;&amp; source ~/.zshrc
 
-# Set up your encryption key
-agentgate key-gen
-source ~/.zshrc</pre>
+agentgate git-latest          # Latest commit diff with inline review
+agentgate docs ./notes.md     # Markdown / MDX with Mermaid &amp; KaTeX
+agentgate plan ./plans/my     # Reviewable visual plan
+agentgate artifact ./App.tsx  # Zero-build React/TSX, SVG, or Mermaid
+agentgate webapp ./dist       # Runnable offline static prototype</pre>
             </div>
           </div>
         </li>
         <li class="landing-step">
           <span class="landing-step-num">04</span>
           <div class="landing-step-body">
-            <h3 data-i18n="landing.step4">Share anything</h3>
+            <h3 data-i18n="landing.step4">Auto-configure MCP for your AI agents</h3>
             <div class="terminal terminal--code">
-              <div class="terminal-bar"><span class="terminal-title">share</span></div>
-              <pre class="terminal-code">agentgate git-latest          # Latest commit diff
-agentgate git-staged          # Staged changes
-agentgate files path/to.ts    # Files
-agentgate docs ./notes.md     # Markdown / MDX documents
-agentgate plan ./plans/my     # A reviewable visual plan
-agentgate webapp ./dist       # A runnable static webapp</pre>
+              <div class="terminal-bar"><span class="terminal-title">agent bridge &amp; mcp</span></div>
+              <pre class="terminal-code"># Create a channel in /admin -> Channels &amp; Handoffs (or click "Copy Agent Prompt")
+# Auto-detect and pair local agents (Antigravity, Claude, Codex, OpenCode, Cursor):
+agentgate mcp setup \
+  --client auto --pair \
+  --server https://your-domain.com \
+  --channel eng-bus --token agch_... \
+  --workdir "$PWD"</pre>
             </div>
           </div>
         </li>
@@ -190,8 +270,12 @@ agentgate webapp ./dist       # A runnable static webapp</pre>
   <footer class="landing-footer">
     <div class="container landing-footer-inner">
       <a href="/" class="landing-logo landing-logo--sm">AgentGate</a>
-      <span class="landing-footer-note" data-i18n="landing.footerNote">Encrypted sharing for code · self-hosted</span>
-      <a class="landing-nav-link" href="https://github.com/siygle/agentgate" rel="noopener">GitHub</a>
+      <span class="landing-footer-note" data-i18n="landing.footerNote">Zero-knowledge sharing &amp; agent-to-agent bridge · self-hosted</span>
+      <div class="landing-footer-links">
+        <a class="landing-nav-link" href="/llms.txt">llms.txt</a>
+        <a class="landing-nav-link" href="/admin" data-i18n="landing.navAdmin">Admin</a>
+        <a class="landing-nav-link" href="https://github.com/siygle/agentgate" rel="noopener">GitHub</a>
+      </div>
     </div>
   </footer>
 </div>

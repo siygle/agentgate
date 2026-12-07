@@ -49,22 +49,27 @@ func main() {
 		log.Fatalf("failed to create static sub-FS: %v", err)
 	}
 
-	// Owner dashboard config. An empty AGENTGATE_SESSION_SECRET disables the
-	// admin subsystem entirely (fail closed).
+	// Owner dashboard config. Accepts AGENTGATE_SESSION_SECRET / AGENTGATE_OWNER_KEY
+	// and falls back to SESSION_SECRET / OWNER_KEY (Cloudflare Worker naming) so
+	// deployments never trip over prefix mismatches. Empty secret disables /admin.
+	sessionSecret := envFirst("AGENTGATE_SESSION_SECRET", "SESSION_SECRET")
+	ownerKey := envFirst("AGENTGATE_OWNER_KEY", "OWNER_KEY")
+	sessionTTLSec := envFirstInt("AGENTGATE_SESSION_TTL", "SESSION_TTL")
+
 	adminCfg := server.AdminConfig{
-		SessionSecret: os.Getenv("AGENTGATE_SESSION_SECRET"),
-		SessionTTL:    time.Duration(envOrDefaultInt("AGENTGATE_SESSION_TTL", 0)) * time.Second,
-		OwnerKey:      os.Getenv("AGENTGATE_OWNER_KEY"),
+		SessionSecret: sessionSecret,
+		SessionTTL:    time.Duration(sessionTTLSec) * time.Second,
+		OwnerKey:      ownerKey,
 		SecureCookies: strings.HasPrefix(*baseURL, "https://"),
 		CFAccess: server.CFAccessConfig{
 			Enabled:    os.Getenv("AGENTGATE_CF_ACCESS_ENABLED") == "true",
-			TeamDomain: os.Getenv("AGENTGATE_CF_ACCESS_TEAM_DOMAIN"),
-			AUD:        os.Getenv("AGENTGATE_CF_ACCESS_AUD"),
-			Emails:     splitCSV(os.Getenv("AGENTGATE_CF_ACCESS_EMAILS")),
+			TeamDomain: envFirst("AGENTGATE_CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_TEAM_DOMAIN"),
+			AUD:        envFirst("AGENTGATE_CF_ACCESS_AUD", "CF_ACCESS_AUD"),
+			Emails:     splitCSV(envFirst("AGENTGATE_CF_ACCESS_EMAILS", "CF_ACCESS_EMAILS")),
 		},
 	}
 	if adminCfg.SessionSecret == "" {
-		log.Printf("admin dashboard: disabled (set AGENTGATE_SESSION_SECRET to enable)")
+		log.Printf("admin dashboard: disabled (set AGENTGATE_SESSION_SECRET or SESSION_SECRET to enable)")
 	} else {
 		log.Printf("admin dashboard: enabled at /admin")
 	}
@@ -117,6 +122,24 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envFirst(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func envFirstInt(keys ...string) int {
+	for _, k := range keys {
+		if n := envOrDefaultInt(k, 0); n > 0 {
+			return n
+		}
+	}
+	return 0
 }
 
 // splitCSV parses a comma-separated env var into trimmed, non-empty entries.

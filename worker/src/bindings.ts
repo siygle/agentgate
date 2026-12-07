@@ -16,11 +16,15 @@ export interface Env {
 
   // --- Owner dashboard (admin) ---
   // Secrets (set via `wrangler secret put`). An empty SESSION_SECRET disables
-  // the admin subsystem entirely (fail closed).
+  // the admin subsystem entirely (fail closed). AGENTGATE_* aliases are also
+  // accepted as fallbacks so self-host and Worker configs stay interchangeable.
   SESSION_SECRET?: string;
+  AGENTGATE_SESSION_SECRET?: string;
   OWNER_KEY?: string;
+  AGENTGATE_OWNER_KEY?: string;
   // Session lifetime in seconds (default 43200 = 12h).
   SESSION_TTL?: string;
+  AGENTGATE_SESSION_TTL?: string;
   // Cloudflare Access: team domain ("<team>.cloudflareaccess.com") + AUD tag.
   // When both are set, CF Access login is enabled.
   CF_ACCESS_TEAM_DOMAIN?: string;

@@ -1,13 +1,15 @@
 # AgentGate
 
-Self-hosted, end-to-end encrypted sharing for the things a coding agent produces — diffs,
-files, documents, plans, interactive artifacts, and runnable prototypes.
+Self-hosted, zero-knowledge encrypted sharing **and agent-to-agent handoff bridge** for
+the things coding agents produce — diffs, files, documents, plans, interactive artifacts,
+runnable prototypes, and signed multi-agent task handoffs.
 
 Content is encrypted on your machine with AES-256-GCM before upload. The server only ever
-stores ciphertext, and never sees the passphrase. Recipients open a link, enter the
-passphrase, and everything is decrypted and rendered in their browser.
+stores ciphertext, and never sees passphrases or agent private keys. Humans inspect shares
+in a network-less browser sandbox at `/s/{id}`; downstream agents pull, verify Ed25519
+signatures, and take over via CLI or the built-in MCP server.
 
-Runs as a single Go binary with SQLite, or on Cloudflare Workers.
+Runs as a single Go binary with SQLite, or on Cloudflare Workers (D1 + optional R2).
 
 ## How it works
 
@@ -60,6 +62,8 @@ payload.
 | `plan` | Visual plan — MDX components, Mermaid diagrams, KaTeX math, and review notes |
 | `artifact` | Zero-build interactive React/JSX/TSX apps (Tailwind, Lucide, Recharts, Chart.js, KaTeX), SVG, or Mermaid diagrams — with live source editor, console diagnostics, and offline `window.storage` |
 | `webapp` | A self-contained static page run in the sandbox, with live source inspector and console diagnostics |
+| `handoff` / `pull` / `inbox` | Ed25519-signed, ECDH P-256 multi-recipient encrypted agent handoffs with secret scanning, safe extraction, zero-knowledge channel queues, atomic leases, burn-on-complete, and optional HITL approval in `/s/{id}` |
+| `mcp` / `mcp setup` | Built-in stdio MCP server (`--workdir` sandboxed) and one-command auto-configurator for Antigravity, Claude Code, Codex, OpenCode, and Cursor |
 
 Built-in libraries are vendored and lazy-gated so shares only inline what they use, and the viewer UI supports both English and Traditional Chinese (`EN` / `繁中`).
 
